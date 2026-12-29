@@ -222,7 +222,7 @@
     // record; this column is where it writes that stamp down until the ack (or the failure) settles
     // it. No backfill: at upgrade time nothing this process could know about is in flight, and NULL
     // already means exactly that. A NEW migration, never an edit to a released one — the DEBUG
-    // assertion below enforces that, and this one now holds the "registered last" slot.
+    // assertion below enforces that.
     migrator.registerMigration("Mango: carry the sent userModificationTime to the ack") { db in
       try #sql(
         """
@@ -231,6 +231,16 @@
         """
       )
       .execute(db)
+    }
+    // MANGO PATCH 26 (MonteSprout 120.22): withdraw the confirmation a pre-patch-21 batch build
+    // invented, so patch 9's start rescan re-sends the row. A row whose archived
+    // `lastKnownServerRecord` has no server change tag and no modification date was never
+    // acknowledged by the server; its values baseline stays. The body and its rationale live in
+    // `TaglessConfirmationRepair.swift` (a Mango-owned file). A migration, so it runs once per store
+    // and before the engine starts. A NEW migration, never an edit to a released one — the DEBUG
+    // assertion below enforces that, and this one now holds the "registered last" slot.
+    migrator.registerMigration("Mango: re-send rows a pre-patch-21 batch build confirmed") { db in
+      _ = try repairTaglessConfirmations(db)
     }
 
     #if DEBUG

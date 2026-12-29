@@ -40,8 +40,13 @@
         )
       }
 
-      // The upgrade: the full migrator runs over the seeded ledger.
-      try migrate(metadatabase: metadatabase)
+      // The upgrade: the migrator runs over the seeded ledger — up to patch 26's repair, which
+      // decodes every archive and would report the `X'00'` stand-ins above as undecodable (its own
+      // test, `TaglessConfirmationRepairTests`, covers that row shape).
+      try migrate(
+        metadatabase: metadatabase,
+        upTo: "Mango: carry the sent userModificationTime to the ack"
+      )
 
       let mirrors = try metadatabase.read { db in
         try Row.fetchAll(
@@ -88,7 +93,11 @@
         )
       }
 
-      try migrate(metadatabase: metadatabase)
+      // Up to patch 26's repair, as above (the `X'00'` stand-ins do not decode).
+      try migrate(
+        metadatabase: metadatabase,
+        upTo: "Mango: carry the sent userModificationTime to the ack"
+      )
 
       let mirrors = try metadatabase.read { db in
         try Row.fetchAll(

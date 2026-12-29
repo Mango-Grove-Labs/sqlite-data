@@ -2,8 +2,8 @@
 
 - **Project:** sqlite-data (Mango fork of pointfreeco/sqlite-data)
 - **Target milestone:** Open patch work done — **reached** (Phase 4 closed by patch 16; Phase 11's patch 17 landed on request); stop for review
-- **Status:** `in-progress` — Phase 14 (MonteSprout Phase 120's fork patches 21–25) is **complete**; patches 21–25 landed and await the consumer's pin move (MonteSprout 120.7). Patches 1–25 sit on **`mango/patches-1.12`** (upstream 1.12.0), the adopted consumer base since MonteSprout's MangoSync 0.11 cascade; `mango/patches-1.10` carries 1–19.
-- **Updated:** 2026-11-25
+- **Status:** `in-progress` — Phase 14 (MonteSprout Phase 120's fork patches 21–26) is **complete**; patches 21–25 were pinned by the consumer's 120.7, patch 26 by its 120.22. Patches 1–26 sit on **`mango/patches-1.12`** (upstream 1.12.0), the adopted consumer base since MonteSprout's MangoSync 0.11 cascade; `mango/patches-1.10` carries 1–19.
+- **Updated:** 2026-12-29
 
 ---
 
@@ -70,15 +70,16 @@
   - [x] 14.3 Patch 23 — share and unshare keep the merge baseline (A-F4) _(`MANGO-PATCHES.md` § 23)_
   - [x] 14.4 Patch 24 — a local edit is stamped after everything this device has seen (A-F5) _(`MANGO-PATCHES.md` § 24)_
   - [x] 14.5 Patch 25 — three small ones: the retry drain asks each record's own database, upstream #571, the schema backfill skips deleted rows (A-F6–A-F8; consumer box 120.6) _(`MANGO-PATCHES.md` § 25)_
+  - [x] 14.6 Patch 26 — a row confirmed by a batch build before patch 21 (no server change tag, no modification date) is re-sent: a once-per-store metadatabase migration nulls its `lastKnownServerRecord` + mirror, keeps the baseline (consumer box 120.22) _(`MANGO-PATCHES.md` § 26)_
 
 ---
 
 ## Current Status
 
-- **Current phase / sub-phase:** Phase 14 (the second bug bash's fork patches) — complete (14.1–14.5); no open fork work until the consumer's 120.7 pin move or a new ask
-- **State:** in-progress (waiting on the consumer's pin move)
-- **Last completed:** 14.5 — patch 25 (MonteSprout 120.6). (a) The fetch-side retry drain fetches each parked `UnsyncedRecordID` from its own database (`container.database(for:)`, grouped by zone owner, owned first), never `syncEngine.database` (A-F6). (b) Upstream #571 (`43de040`) taken — source + `sendParentsBeforeChildren`, not its `Package.resolved`; #418 and #574 wait for the next retarget (A-F7, half). (c) `updateLocalFromSchemaChange`'s archive read skips `_isDeleted` rows (A-F8). 4 new tests (`RetryDrainDatabaseTests` ×2, `SchemaChangeTests.backfillSkipsARowWhoseDeleteIsQueued`, upstream's one); all three guards verified red in place; no snapshot re-recorded.
-- **Build:** green · **Tests:** green — **422 tests, ZERO failures, 21 known issues (15 pre-existing + 6 pinned by patch 22's tests)** on `mango/patches-1.12` (2026-11-25, macOS) · **Simulator-verified:** no (the patch touches no iOS-only code)
+- **Current phase / sub-phase:** Phase 14 (the second bug bash's fork patches) — complete (14.1–14.6); no open fork work until a new ask
+- **State:** in-progress (no queued work)
+- **Last completed:** 14.6 — patch 26 (MonteSprout 120.22). The metadatabase migration `"Mango: re-send rows a pre-patch-21 batch build confirmed"` decodes every live confirmed archive once per store and, for one with no server change tag and no modification date (what a pre-patch-21 batch build archived), sets `lastKnownServerRecord` and the mirror to NULL and keeps `_lastKnownServerRecordAllFields`; patch 9 re-sends it at the next start. Undecodable archives are left alone and reported; a non-zero repair leaves one warning with the count. 5 new tests (`TaglessConfirmationRepairTests`), a real-change-tag fixture (CKRecord's `ETag`/`RecordMtime` coder keys) since the mock has none; `LegacySentinelMigrationTests` now migrates `upTo:` the last pre-26 migration. All three guards red in place.
+- **Build:** green · **Tests:** green — **427 tests, ZERO failures, 21 known issues (15 pre-existing + 6 pinned by patch 22's tests)** on `mango/patches-1.12` (2026-12-29, macOS) · **Simulator-verified:** no (the patch touches no iOS-only code)
 - ⚠ **A never-confirmed row dropped with a permanent code is re-sent at every launch** (patch 21 + patch 9): the trade against a refused first save reading as uploaded. And between a batch build and its ack a new row reads unconfirmed — a consumer's never-confirmed count stays above zero through a full-iCloud episode.
 - ⚠ **Patch 21's lost-reply window rests on an assumption the mock cannot check:** that real CloudKit answers a tagless save of an existing record with `.serverRecordChanged` (MANGO-PATCHES § 21). The consumer reads it on hardware at its next pin-class cut.
 - ⚠ **The resign-active observer is iOS-only — the Mac `swift test` never compiles or runs it.** Any change there needs `flowdeck test -p . -s sqlite-data-Package -S <sim> --only SQLiteDataTests/BaseCloudKitTests/AppLifecycleTests` (MANGO-PATCHES § 19).
@@ -93,13 +94,10 @@
 
 ## Next Concrete Action
 
-> **MonteSprout 120.7 moves the consumer pin to this tip** (`mango/patches-1.12`, patches 1–25) — that
-> happens in the consumer's repo via `/mango-update`, never from here. Nothing is queued in this fork until
-> then: upstream #418 and #574 wait for the next retarget (`MANGO-PATCHES.md` § 25 (b)), and patch 21's
-> lost-reply assumption is read on hardware at the consumer's next pin-class cut.
->
-> ⚠ Patches 21–25 are **inert for MonteSprout until its 120.7 moves the pin** (still `a103a08`, the
-> patch-20 tip).
+> **Nothing is queued in this fork.** Patch 26 reaches the consumer in MonteSprout 120.22's own lockstep
+> (MangoSync + the app's pins, done in the consumer repo — never from here). Upstream #418 and #574 wait for the
+> next retarget (`MANGO-PATCHES.md` § 25 (b)); patch 21's lost-reply assumption (which patch 26's landed-save
+> shape shares) is read on hardware at the consumer's next pin-class cut.
 >
 > **Settled 2026-08-16: the consumer base is `mango/patches-1.10` @ `e18249a`** — decided by action
 > (MangoSync 0.7.2 pins it, every Mango app bumped in lockstep to the same revision and SSH URL, per

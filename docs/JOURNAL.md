@@ -548,3 +548,19 @@ whose delete was queued, leaving an untracked ghost once the delete went; the re
 (`SchemaChangeTests.backfillSkipsARowWhoseDeleteIsQueued`). All three guards verified red in place. 422 tests,
 zero failures, 21 known issues, unchanged; no snapshot re-recorded. Landed on `mango/patches-1.12` only; the
 consumer pin moves in MonteSprout 120.7.
+
+## 2026-12-29 — Phase 14.6: patch 26, a row confirmed by a batch build before patch 21 is re-sent (MonteSprout 120.22)
+
+Patch 21 stopped the batch builder confirming a never-uploaded row; a device that ran a pre-patch-21 build may
+still hold such rows — refused first saves that read uploaded to every probe and are never sent again. The
+consumer read the predicate on hardware first (two iPads, real iCloud, 949 rows each): every acknowledged row's
+archived system fields decode with a non-nil `recordChangeTag`; a locally built archive decodes with no tag and
+no modification date; bench population of stuck rows 0. The repair is a metadatabase migration (once per store,
+before `start()` and patch 9's rescan): for every live row whose archive has neither, `lastKnownServerRecord` and
+the mirror go NULL and the baseline stays, so patch 9 re-sends it. Undecodable archives are left alone and
+reported (error); a non-zero repair leaves one warning with the count per record type. A migration rather than
+an every-start pass because the stuck shape only comes from a pre-21 build and the pass decodes every archive.
+The mock has no real change tags, so the tests' healthy rows are archives built with CKRecord's private
+`ETag`/`RecordMtime` coder keys, pinned by a fixture test. 5 new tests; `LegacySentinelMigrationTests`' two
+upgrade tests now stop before patch 26 (their `X'00'` stand-ins would be reported). Guards verified red in
+place. 427 tests, zero failures, 21 known issues, unchanged; no snapshot re-recorded.

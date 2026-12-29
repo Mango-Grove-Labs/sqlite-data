@@ -1464,6 +1464,83 @@ read now adds `&& !$0._isDeleted`.
   `43de040`; (c) is one `where` clause in `updateLocalFromSchemaChange`.
 - Landed on `mango/patches-1.12` only; pushed, **not pinned by any consumer until MonteSprout 120.7**.
 
+### 26. A row confirmed by a batch build before patch 21 is re-sent
+
+*MonteSprout Phase 120.22 — the repair patch 21 left owed: patch 21 stops NEW rows being confirmed by a batch
+build; a device that ran a pre-patch-21 build may already hold some. The predicate was read on hardware first
+(the consumer's 2026-12-29 bench read).*
+
+A pre-patch-21 batch build archived a never-uploaded row's OUTGOING record as its `lastKnownServerRecord` and
+levelled patch 7's mirror. If that first save was then refused with a code that does not clear the server
+record (patch 21's list), the row reads uploaded to every probe — patch 9's rescan included — and is never sent
+again. Patch 21 cannot see these rows: they are already "confirmed".
+
+**The predicate is the archive's own.** A record that has been through the server carries a server change tag
+and a modification date; a record built locally and archived with `encodeSystemFields` carries neither. The
+bench read (real iCloud, two iPads, 949 rows each): every acknowledged row's archive decodes with a non-nil
+`recordChangeTag` — created, edited, received from another device, shared-zone participant rows alike — and a
+locally built archive decodes with `recordChangeTag == nil` and `modificationDate == nil`. Both must be nil.
+Bench population of stuck rows: 0, so on the bench this is a no-op; the field is unread.
+
+**The repair** (`TaglessConfirmationRepair.swift`, a Mango-owned file; registered as the metadatabase migration
+`"Mango: re-send rows a pre-patch-21 batch build confirmed"`, now the last-registered one). For every row with
+`lastKnownServerRecord IS NOT NULL AND NOT _isDeleted` whose archive decodes (plain `NSKeyedUnarchiver` +
+`CKRecord(coder:)`, never `_SystemFieldsRepresentation`) with no tag and no date, in the migration's one
+transaction:
+
+- `lastKnownServerRecord` → NULL, so `hasLastKnownServerRecord` reads 0 and patch 9's never-confirmed half
+  re-sends the row at the next start;
+- `serverUserModificationTime` → NULL — the mirror was levelled from a record never sent, so it is invented
+  (5.3a's rule: junk becomes honest unknown); the row is left in exactly patch 21's "sent, not confirmed"
+  state;
+- `_lastKnownServerRecordAllFields` is **kept** — the per-field merge baseline; a first save that did land
+  answers the tagless re-send with the server's copy, which must merge against it (patch 21's ⚠️).
+
+A queued delete (`_isDeleted`) is untouched — it routes by its last-known record and a save would resurrect it.
+An archive that does not decode is left alone and reported once with the count per record type (an error-level
+`reportIssue`, patch 2's rule — never invisible). A repair that found work leaves one **warning**-level
+`reportIssue` with the count per record type. Counts only, never a record name. Both are message-only, so
+MangoSync's `SyncHealthReporter` (CKError-keyed) does not raise the "not syncing" banner for them.
+
+**Why a migration, not an engine-start pass.** Patch 9 itself runs at every start (a cheap indexed UPDATE); this
+one decodes every confirmed archive, and the stuck shape can only come from a pre-patch-21 build, so it is
+needed once per store. The migrator is the fork's once-per-store idiom (5.3a, patch 14's repair), it runs when
+the metadatabase opens — before `start()` and so before patch 9's rescan — and a migrated store never decodes
+its archives again. Idempotent twice over: the migrator never re-runs it, and a direct second run finds nothing
+(a repaired row's `lastKnownServerRecord` is NULL and is not read). Residual (accepted): a store that a
+pre-patch-21 build writes to AFTER this migration ran (a downgrade) is not repaired again.
+
+**The fixture.** The mock never gives a record a real change tag (it keeps its own in `_recordChangeTag`), so
+every test-engine archive decodes tagless and would match. The predicate is not weakened for that: the tests'
+healthy rows are archives built with CKRecord's own coder keys for the tag and date (`ETag`, `RecordMtime` —
+private format), and `theFixtureDecodesWithARealChangeTag` pins that the fixture still decodes as the hardware
+read saw. The engine-level tests therefore call `repairTaglessConfirmations(_:)` directly on a stuck ledger
+(the migration has already run at engine init over an empty store); the migration wiring is pinned by the
+migration-prefix test.
+
+- **`TaglessConfirmationRepairTests`** (5): the fixture pin; the predicate needs both tag and date missing (and
+  an undecodable archive answers `nil`); the upgrade over a genuine pre-patch-26 ledger (`upTo:`) withdraws the
+  stuck row with its baseline byte-identical, leaves a tagged row, a queued delete, an undecodable archive and a
+  never-confirmed row alone, reports the undecodable one (error) and the count (warning), and a second
+  `migrate` and a second direct run are no-ops; `aDroppedFirstSaveConfirmedByABatchBuild_isResentAndLands` (a
+  refused first save given the pre-patch-21 confirmation: a restart sends nothing; after the repair the next
+  start re-sends only it, it lands, the tagged neighbour is neither touched nor re-sent);
+  `aLandedFirstSaveConfirmedByABatchBuild_isConfirmedByTheServersAnswer` (the save had landed: the tagless
+  re-send is answered with the server's copy via `enableInsertConflictsAsServerRecordChanged()` and the row is
+  confirmed, baseline kept).
+- **`LegacySentinelMigrationTests`'s two upgrade tests now migrate `upTo:` the last pre-patch-26 migration** —
+  their `X'00'` stand-in archives do not decode and the repair would (correctly) report them.
+- **Guards (neutralize in place, verified 2026-12-29):** `archivedRecordIsLocallyBuilt` → `false` → the
+  predicate test, the migration test and both engine tests go red; drop `AND NOT "_isDeleted"` → the migration
+  test goes red on the deleted row; `||` for `&&` → the predicate test goes red on the tag-only and date-only
+  archives.
+- **Fork suite 427 pass, 21 known issues — unchanged** (2026-12-29, macOS); no snapshot re-recorded (the
+  repair adds no column and runs over empty stores in every existing test).
+- ⚠️ **Rebase note.** One registration in `Metadatabase.swift` (name byte-stable, never edited once released) and
+  one Mango-owned file; upstream has never touched either region.
+- ⚠️ **What the desk cannot show:** the landed-save shape rests on patch 21's assumption that real CloudKit answers
+  a tagless save of an existing record with `.serverRecordChanged` (§ 21).
+
 ### Characterization — what a "waiting to upload" count derived from `lastKnownServerRecord` cannot see
 
 *MonteSprout Phase 41.2a — no library change; a pinned fact consumers build on.*
