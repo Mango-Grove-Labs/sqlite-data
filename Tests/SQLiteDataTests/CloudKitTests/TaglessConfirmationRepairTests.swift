@@ -64,7 +64,7 @@
   }
 
   /// Records every issue reported inside a `withIssueReporters([recorder]) { … }` scope.
-  private final class SeverityRecordingIssueReporter: IssueReporter, Sendable {
+  final class SeverityRecordingIssueReporter: IssueReporter, Sendable {
     struct Report: Equatable, Sendable {
       var message: String
       var isWarning: Bool

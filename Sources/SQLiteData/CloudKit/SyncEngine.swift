@@ -774,7 +774,8 @@
       try await userDatabase.write { db in
         try $_isSynchronizingChanges.withValue(false) {
           try SyncMetadata
-            .where { !$0.hasLastKnownServerRecord }
+            // MANGO PATCH 27 — see `enqueueStrandedRecordsForCloudKit`.
+            .where { !$0.hasLastKnownServerRecord && $0.recordName.isValidCloudKitRecordName }
             .update { $0.recordPrimaryKey = $0.recordPrimaryKey }
             .execute(db)
         }
@@ -796,20 +797,37 @@
     // into the blanket reupload the consumer ruled out. Same no-op-update idiom as
     // `enqueueUnknownRecordsForCloudKit` above: the metadata trigger routes each row to the right
     // engine's pending set.
+    //
+    // MANGO PATCH 27 — a row whose record name the check now refuses, but that an earlier build let in,
+    // is skipped: this is one UPDATE inside the start task, so the check's ABORT would cost every other
+    // stranded row its rescan, and the start its remaining steps, at every start. Reported, never silent.
     private func enqueueStrandedRecordsForCloudKit() async throws {
-      try await userDatabase.write { db in
+      let skipped = try await userDatabase.write { db in
         try $_isSynchronizingChanges.withValue(false) {
-          try SyncMetadata
-            .where {
-              // The mirror-behind half is a raw fragment: SQL's NULL comparison semantics are
-              // load-bearing here (`NULL < x` is NULL → not selected — unknown never triggers).
-              !$0._isDeleted
-                && (!$0.hasLastKnownServerRecord
-                  || #sql("\($0.serverUserModificationTime) < \($0.userModificationTime)"))
-            }
+          let stranded = SyncMetadata.where {
+            // The mirror-behind half is a raw fragment: SQL's NULL comparison semantics are
+            // load-bearing here (`NULL < x` is NULL → not selected — unknown never triggers).
+            !$0._isDeleted
+              && (!$0.hasLastKnownServerRecord
+                || #sql("\($0.serverUserModificationTime) < \($0.userModificationTime)"))
+          }
+          try stranded
+            .where { $0.recordName.isValidCloudKitRecordName }
             .update { $0.recordPrimaryKey = $0.recordPrimaryKey }
             .execute(db)
+          return try stranded
+            .where { !$0.recordName.isValidCloudKitRecordName }
+            .fetchCount(db)
         }
+      }
+      if skipped > 0 {
+        reportIssue(
+          """
+          \(skipped) row(s) cannot be sent to iCloud: the primary key does not make a valid record \
+          name. See 'SyncEngine.invalidRecordNameError'.
+          """,
+          severity: .warning
+        )
       }
     }
 

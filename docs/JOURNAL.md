@@ -564,3 +564,16 @@ The mock has no real change tags, so the tests' healthy rows are archives built 
 `ETag`/`RecordMtime` coder keys, pinned by a fixture test. 5 new tests; `LegacySentinelMigrationTests`' two
 upgrade tests now stop before patch 26 (their `X'00'` stand-ins would be reported). Guards verified red in
 place. 427 tests, zero failures, 21 known issues, unchanged; no snapshot re-recorded.
+
+## 2026-12-30 — Phase 15.1: patch 27, the record-name check refuses a name that is not ASCII (Media Browser 13b.0)
+
+Upstream writes the check as `WHERE NOT <a AND b AND c>` without parentheses, so SQL negates only the first two
+rules and a non-ASCII name always passed, against the documented `invalidRecordNameError`. One over 255 bytes went
+on to `CKRecord.ID`, whose `CKException` ended the process. One pair of parentheses fixes it. The review
+found what the stricter check broke: the start rescan (patch 9) and the sign-in one are a single UPDATE over every
+unconfirmed row, so one non-ASCII row from an earlier build aborted them for all rows, and the start with them. Both
+now skip such rows; the start rescan warns with the count. 5 new tests (`RecordNameValidationTests`), two
+`TriggerTests` snapshot lines re-recorded, the guards verified in place. What a
+consumer must know: an existing row with a non-ASCII key can no longer be edited, and one such row stops the first
+upload of tables written before sync existed (as an underscore key always did) — see MANGO-PATCHES § 27. 432 tests,
+zero failures, 21 known issues, unchanged. Landed on `mango/patches-1.12`; MangoSync pins it next.

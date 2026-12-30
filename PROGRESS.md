@@ -2,8 +2,8 @@
 
 - **Project:** sqlite-data (Mango fork of pointfreeco/sqlite-data)
 - **Target milestone:** Open patch work done — **reached** (Phase 4 closed by patch 16; Phase 11's patch 17 landed on request); stop for review
-- **Status:** `in-progress` — Phase 14 (MonteSprout Phase 120's fork patches 21–26) is **complete**; patches 21–25 were pinned by the consumer's 120.7, patch 26 by its 120.22. Patches 1–26 sit on **`mango/patches-1.12`** (upstream 1.12.0), the adopted consumer base since MonteSprout's MangoSync 0.11 cascade; `mango/patches-1.10` carries 1–19.
-- **Updated:** 2026-12-29
+- **Status:** `in-progress` — Phase 15 (patch 27, the record-name check, for Media Browser 13b.0) is **complete**; MangoSync pins it next, in its own repo. Patches 1–27 sit on **`mango/patches-1.12`** (upstream 1.12.0), the adopted consumer base since MonteSprout's MangoSync 0.11 cascade; `mango/patches-1.10` carries 1–19.
+- **Updated:** 2026-12-30
 
 ---
 
@@ -71,15 +71,18 @@
   - [x] 14.4 Patch 24 — a local edit is stamped after everything this device has seen (A-F5) _(`MANGO-PATCHES.md` § 24)_
   - [x] 14.5 Patch 25 — three small ones: the retry drain asks each record's own database, upstream #571, the schema backfill skips deleted rows (A-F6–A-F8; consumer box 120.6) _(`MANGO-PATCHES.md` § 25)_
   - [x] 14.6 Patch 26 — a row confirmed by a batch build before patch 21 (no server change tag, no modification date) is re-sent: a once-per-store metadatabase migration nulls its `lastKnownServerRecord` + mirror, keeps the baseline (consumer box 120.22) _(`MANGO-PATCHES.md` § 26)_
+- [x] **Phase 15 — The record-name check (Media Browser 13b.0)**
+  - [x] 15.1 Patch 27 — a record name that is not ASCII is refused, as documented _(`MANGO-PATCHES.md` § 27)_
 
 ---
 
 ## Current Status
 
-- **Current phase / sub-phase:** Phase 14 (the second bug bash's fork patches) — complete (14.1–14.6); no open fork work until a new ask
+- **Current phase / sub-phase:** Phase 15 (patch 27, the record-name check) — complete; no open fork work until a new ask
 - **State:** in-progress (no queued work)
-- **Last completed:** 14.6 — patch 26 (MonteSprout 120.22). The metadatabase migration `"Mango: re-send rows a pre-patch-21 batch build confirmed"` decodes every live confirmed archive once per store and, for one with no server change tag and no modification date (what a pre-patch-21 batch build archived), sets `lastKnownServerRecord` and the mirror to NULL and keeps `_lastKnownServerRecordAllFields`; patch 9 re-sends it at the next start. Undecodable archives are left alone and reported; a non-zero repair leaves one warning with the count. 5 new tests (`TaglessConfirmationRepairTests`), a real-change-tag fixture (CKRecord's `ETag`/`RecordMtime` coder keys) since the mock has none; `LegacySentinelMigrationTests` now migrates `upTo:` the last pre-26 migration. All three guards red in place.
-- **Build:** green · **Tests:** green — **427 tests, ZERO failures, 21 known issues (15 pre-existing + 6 pinned by patch 22's tests)** on `mango/patches-1.12` (2026-12-29, macOS) · **Simulator-verified:** no (the patch touches no iOS-only code)
+- **Last completed:** 15.1 — patch 27 (Media Browser 13b.0). `NOT a AND b AND c` in the record-name check became `NOT (a AND b AND c)`, so a non-ASCII primary key throws `invalidRecordNameError` instead of being written, and one over 255 bytes no longer ends the process in `CKRecord.ID`. The start and sign-in rescans skip a row an earlier build let in (the check would abort them for every row); the start one warns with the count. 5 new tests (`RecordNameValidationTests`), two snapshot lines re-recorded, guards red in place.
+- **Build:** green · **Tests:** green — **432 tests, ZERO failures, 21 known issues (15 pre-existing + 6 pinned by patch 22's tests)** on `mango/patches-1.12` (2026-12-30, macOS) · **Simulator-verified:** no (the patch touches no iOS-only code)
+- ⚠ **One row with a non-ASCII key now stops a consumer's first upload** (patch 27, as an underscore key always did): a consumer with a free-text key looks for such rows before it moves its pin (MANGO-PATCHES § 27).
 - ⚠ **A never-confirmed row dropped with a permanent code is re-sent at every launch** (patch 21 + patch 9): the trade against a refused first save reading as uploaded. And between a batch build and its ack a new row reads unconfirmed — a consumer's never-confirmed count stays above zero through a full-iCloud episode.
 - ⚠ **Patch 21's lost-reply window rests on an assumption the mock cannot check:** that real CloudKit answers a tagless save of an existing record with `.serverRecordChanged` (MANGO-PATCHES § 21). The consumer reads it on hardware at its next pin-class cut.
 - ⚠ **The resign-active observer is iOS-only — the Mac `swift test` never compiles or runs it.** Any change there needs `flowdeck test -p . -s sqlite-data-Package -S <sim> --only SQLiteDataTests/BaseCloudKitTests/AppLifecycleTests` (MANGO-PATCHES § 19).
@@ -94,8 +97,8 @@
 
 ## Next Concrete Action
 
-> **Nothing is queued in this fork.** Patch 26 reaches the consumer in MonteSprout 120.22's own lockstep
-> (MangoSync + the app's pins, done in the consumer repo — never from here). Upstream #418 and #574 wait for the
+> **Nothing is queued in this fork.** Patch 27 reaches the consumers through the next MangoSync release; each app
+> moves its own pin with `/mango-update`, never from here. Upstream #418 and #574 wait for the
 > next retarget (`MANGO-PATCHES.md` § 25 (b)); patch 21's lost-reply assumption (which patch 26's landed-save
 > shape shares) is read on hardware at the consumer's next pin-class cut.
 >

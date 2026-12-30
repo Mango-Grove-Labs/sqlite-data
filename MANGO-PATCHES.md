@@ -1541,6 +1541,47 @@ migration-prefix test.
 - ⚠️ **What the desk cannot show:** the landed-save shape rests on patch 21's assumption that real CloudKit answers
   a tagless save of an existing record with `.serverRecordChanged` (§ 21).
 
+### 27. The record-name check refuses a name that is not ASCII
+
+*Media Browser 13b.0 — found by its data-model tests (that repo's DECISIONS § D51); an upstream defect, present on
+upstream `main` when patched.*
+
+`validate(recordName:)` (`Internal/Triggers.swift`) backs the promise of `CloudKitSync.md`: a primary key that
+cannot be part of a record name throws `SyncEngine.invalidRecordNameError`. Upstream interpolates the condition
+`a AND b AND c` (no leading underscore, at most 255 bytes, every character one byte) after a bare `NOT`, and SQL
+reads it as `(NOT (a AND b)) AND c`. So only a name that IS ASCII could be refused:
+
+- a non-ASCII key was written and queued, on the way to a server whose documentation does not allow the name;
+- a non-ASCII name over 255 bytes went on to `CKRecord.ID`, which raises a `CKException` Swift cannot catch — **the
+  write ended the process** (reproduced: a title of 255 `é`).
+
+The fix is one pair of parentheses. The triggers are temporary, so it takes effect on an existing store at the next
+launch — where a row an earlier build let in is already in the metadata. The two rescans that touch every unconfirmed
+row in one `UPDATE` (`enqueueStrandedRecordsForCloudKit`, patch 9, at every start; upstream's
+`enqueueUnknownRecordsForCloudKit`, at sign-in) therefore **skip a name the check refuses**: its ABORT would cost every
+other row the rescan and, at start, the steps after it (schema backfill, `cacheUserTables`). The start rescan reports
+one warning with the count of skipped rows, at every start while there are any.
+
+- ⚠️ **What changes for a consumer.** A write to a synced row with a non-ASCII key now throws and rolls back, as an
+  underscore or an ASCII name over 255 bytes always did; so does an edit of such a row that an earlier build let in.
+  And the first upload of tables written before sync existed runs in one transaction, so ONE such row stops it for
+  every table, at every start, with a reported issue (observed; the same as for an underscore key). Deleting the row
+  is still allowed. A consumer whose synced tables have generated keys is unaffected; one with a free-text key
+  should refuse such a key in the table itself (a `CHECK`), and look for existing ones before it moves its pin.
+- Rows that ARRIVE from the server are not checked (`isSynchronizing`), before or after.
+- **`RecordNameValidationTests`** (5, one over seven refused names and one over three accepted): non-ASCII names, alone
+  and in breach of a second rule, an underscore and one byte too many are refused with nothing written; a rename to
+  a non-ASCII key is refused; a name of exactly 255 bytes is sent; a row an earlier build let in stops neither the
+  start rescan nor the sign-in one.
+- **`TriggerTests`**: the parentheses in two snapshot lines.
+- **Guard (neutralize in place, verified 2026-12-30):** back to a bare `NOT` → the rename test goes red and the process
+  then ends with that `CKException`, on the long non-ASCII name. The `isValidCloudKitRecordName` filters out of the two
+  rescans → both `aRowAnEarlierBuildLetIn_…` tests go red.
+- **Fork suite 432 pass, 21 known issues — unchanged** (2026-12-30, macOS).
+- ⚠️ **Rebase note.** The parentheses are one line in an upstream file; taking upstream's restores the hole with no
+  compile error. When upstream fixes the precedence, drop the parentheses but KEEP the two rescan filters
+  (`SyncEngine.swift`): the stricter check is what makes them necessary.
+
 ### Characterization — what a "waiting to upload" count derived from `lastKnownServerRecord` cannot see
 
 *MonteSprout Phase 41.2a — no library change; a pinned fact consumers build on.*
@@ -1791,6 +1832,9 @@ patch owns which region when a conflict does hit.
    `cacheShare`/`parkShare`/`retryParkedShares`, the start task's trailing call, the drain's `CKShare`
    skip and the `.reference` path's `do/catch` — taking upstream's wrapper or its `try?` restores the hang
    or the silent loss with no compile error — check each)**,
+   **patch 27 (the parentheses after `WHERE NOT` in `validate(recordName:)`, `Internal/Triggers.swift` — upstream's
+   line compiles and silently lets non-ASCII names through — and the `isValidCloudKitRecordName` filters in the two
+   rescans, `SyncEngine.swift`)**,
    the test
    commits (take them from the tip of the previous `mango/patches-*` branch). Resolve conflicts by **idiom, not line
    number** — the `SyncEngine` error-handling region drifts. Patch 3 conflicts every time, because the
@@ -1889,6 +1933,11 @@ patch owns which region when a conflict does hit.
      `aParkedShare_isRetriedAtEngineStart`; restored, drop the completion block's failure resume in
      `fetchShareMetadata` → red on `aCompletionOnlyFailure_throws_neverHangs` (bounded, ~7 s — never a
      hang); restore → green (verified 2026-11-25).
+   - Neutralize patch 27 in place (`WHERE NOT (…)` in `validate(recordName:)` back to a bare `WHERE NOT …`)
+     → `swift test --filter RecordNameValidationTests` must go **red** on
+     `renamingAKeyToANonASCIIOne_isRefused` and then end the process with a `CKException` on the long
+     non-ASCII name; restored, drop the `isValidCloudKitRecordName` filters from the two rescans in
+     `SyncEngine.swift` → red on both `aRowAnEarlierBuildLetIn_…` tests; restore → green (verified 2026-12-30).
    - Neutralize patch 12 in place (delete the notify loop at the top of
      `handleFetchedDatabaseChanges`) → `swift test --filter ZonePurgeDelegateTests` must go **red** on
      `aSharedZonePurgeNotifiesTheDelegateBeforeDeletingLocalRows` (zero notices), while
@@ -1897,7 +1946,7 @@ patch owns which region when a conflict does hit.
 
    A rebase that skips these can silently drop a guard. **Before running any of them, read
    "Guard executability" above** — of the pre-Phase-8 guards only five still revert cleanly
-   (patch 10's is the fifth); patches 8, 11, 12, 16, 17, 21 and 22 are **neutralize-in-place by definition** (above)
+   (patch 10's is the fifth); patches 8, 11, 12, 16, 17, 21, 22 and 27 are **neutralize-in-place by definition** (above)
    and don't rot the same way. The byte-identity check described there is the check that actually
    rules out a dropped patch.
 

@@ -435,10 +435,12 @@
   private func validate(
     recordName: some QueryExpression<String>
   ) -> some StructuredQueriesCore.Statement<Never> {
+    // MANGO PATCH 27 — the parentheses are the fix: the condition renders as `a AND b AND c`, and `NOT`
+    // binds tighter than `AND`, so without them only a name that IS ASCII could ever be refused.
     #sql(
       """
       SELECT RAISE(ABORT, \(quote: SyncEngine.invalidRecordNameError, delimiter: .text))
-      WHERE NOT \(recordName.isValidCloudKitRecordName)
+      WHERE NOT (\(recordName.isValidCloudKitRecordName))
       """,
       as: Never.self
     )
@@ -570,7 +572,9 @@
 
   @available(iOS 17, macOS 14, tvOS 17, watchOS 10, *)
   extension QueryExpression<String> {
-    fileprivate var isValidCloudKitRecordName: some QueryExpression<Bool> {
+    /// Whether `validate(recordName:)` lets this name through. Not `fileprivate` since MANGO PATCH 27: the
+    /// rescans in `SyncEngine` skip the rows it would refuse.
+    var isValidCloudKitRecordName: some QueryExpression<Bool> {
       substr(1, 1).neq("_") && octetLength().lte(255) && octetLength().eq(length())
     }
   }
